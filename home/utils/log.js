@@ -11,6 +11,7 @@
 //
 // This file is the same in every Node service; copy it, don't fork it.
 import fs from "node:fs";
+import { STATUS_CODES } from "node:http";
 import os from "node:os";
 import { randomBytes } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -109,7 +110,16 @@ export function createLog({ service, routes }) {
         if (res.headersSent) return res.end();
         if (err?.message?.includes("CORS")) return fail(req, res, 140, { body: { message: "Forbidden" } });
         if (err?.type === "entity.parse.failed") return fail(req, res, 141, { body: { message: "Invalid JSON" } });
-        if (err?.type === "entity.too.large") return fail(req, res, 142, { body: { message: "Payload too large" } });
+        if (err?.type === "entity.too.large" || err?.type === "parameters.too.many") {
+            return fail(req, res, 142, { body: { message: "Payload too large" } });
+        }
+        // Any other client error that carries its own 4xx status (unsupported charset or encoding,
+        // aborted request, a malformed URL...) keeps it: an ordinary 4xx, info level, no code.
+        // The body is the generic status text, never err.message, which can quote the input.
+        const status = err?.status ?? err?.statusCode;
+        if (Number.isInteger(status) && status >= 400 && status < 500) {
+            return res.status(status).json({ message: STATUS_CODES[status] ?? "Bad Request" });
+        }
         return fail(req, res, 143, { err });
     }
 
