@@ -1,7 +1,4 @@
-import * as dotenv from 'dotenv';
 import fs from 'fs';
-
-dotenv.config();
 
 // Secrets are read by loadSecrets(), called at the start of startup, so a missing file becomes a
 // startup record (code 101) instead of a crash at import time. ES module exports are live
