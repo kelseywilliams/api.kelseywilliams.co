@@ -21,12 +21,20 @@ services:
             - admin_secret
         networks:
             - site
-        volumes:
-            - ./home/logs:/logs
+        # Records go to stdout and human text to stderr; logsrv reads them from Docker's log.
+        labels:
+            logging.service: api          # the service's name in logsrv/vector/allowed.csv
+        logging:
+            driver: json-file
+            options:
+                labels: logging.service   # Docker copies this label onto every log line
+                max-size: "10m"
+                max-file: "3"             # at most 30 MB of raw output
         ports:
             - "3028:3028"
         healthcheck:
-            test: ["CMD", "curl", "-f", "http://localhost:3028/healthz"]
+            # node, not curl: the node:22-bookworm-slim image has no curl, so the old check always failed.
+            test: ["CMD", "node", "-e", "fetch('http://localhost:3028/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
             interval: 10s
             timeout: 3s
             start_period: 30s

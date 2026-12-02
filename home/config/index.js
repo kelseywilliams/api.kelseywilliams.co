@@ -3,28 +3,39 @@ import fs from 'fs';
 
 dotenv.config();
 
-const postgres_worker_pwd = fs.readFileSync('/run/secrets/postgres_worker_secret', 'utf-8').trim();
-const postgres_readonly_pwd = fs.readFileSync('/run/secrets/postgres_readonly_secret', 'utf-8').trim();
-const redis_pwd = fs.readFileSync('/run/secrets/redis_secret', 'utf-8').trim();
-const PRIVATE_KEY = fs.readFileSync('/run/secrets/jwt_private', 'utf-8').trim();
-const PUBLIC_KEY = fs.readFileSync('/run/secrets/jwt_public', 'utf-8').trim();
-const MAILJET_API_KEY = fs.readFileSync('/run/secrets/mailjet_api_key', 'utf-8').trim();
-const MAILJET_SECRET = fs.readFileSync('/run/secrets/mailjet_secret', 'utf-8').trim();
-const USER = fs.readFileSync('/run/secrets/user_secret', 'utf-8').trim();
-const ADMIN = fs.readFileSync('/run/secrets/admin_secret', 'utf-8').trim();
-const REDIS_URI = `redis://api:${redis_pwd}@redis:6379`;
-const POSTGRES_WORKER_URI = `postgresql://worker:${postgres_worker_pwd}@postgres:5432/apidb`;
-const { 
-    PORT, 
+// Secrets are read by loadSecrets(), called at the start of startup, so a missing file becomes a
+// startup record (code 101) instead of a crash at import time. ES module exports are live
+// bindings, so importers see these values once loadSecrets() has run.
+let REDIS_URI, POSTGRES_WORKER_URI, PRIVATE_KEY, PUBLIC_KEY, MAILJET_API_KEY, MAILJET_SECRET, USER, ADMIN;
+
+const readSecret = (name) => fs.readFileSync(`/run/secrets/${name}`, 'utf-8').trim();
+
+function loadSecrets() {
+    const postgres_worker_pwd = readSecret('postgres_worker_secret');
+    readSecret('postgres_readonly_secret'); // not used yet; still required, as before
+    const redis_pwd = readSecret('redis_secret');
+    PRIVATE_KEY = readSecret('jwt_private');
+    PUBLIC_KEY = readSecret('jwt_public');
+    MAILJET_API_KEY = readSecret('mailjet_api_key');
+    MAILJET_SECRET = readSecret('mailjet_secret');
+    USER = readSecret('user_secret');
+    ADMIN = readSecret('admin_secret');
+    REDIS_URI = `redis://api:${redis_pwd}@redis:6379`;
+    POSTGRES_WORKER_URI = `postgresql://worker:${postgres_worker_pwd}@postgres:5432/apidb`;
+}
+
+const {
+    PORT,
     TOKEN_EXPIRY_MINS,
     API_DOMAIN,
     DOMAIN
 } = process.env;
 
-export { 
-    REDIS_URI, 
+export {
+    loadSecrets,
+    REDIS_URI,
     POSTGRES_WORKER_URI,
-    PORT, 
+    PORT,
     PRIVATE_KEY,
     PUBLIC_KEY,
     ADMIN,

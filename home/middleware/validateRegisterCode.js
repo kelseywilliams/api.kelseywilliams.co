@@ -1,5 +1,5 @@
 import { getRedisClient } from '../utils/redis.js';
-import logger from '../utils/logger.js';
+import { fail } from '../utils/apiLog.js';
 export default async function ValidateRegisterCode(req, res, next){
     try {
         const  { email, code } = req.body;
@@ -9,16 +9,11 @@ export default async function ValidateRegisterCode(req, res, next){
         const client = getRedisClient();
         const storedCode = await client.get(`verify:${email}`);
         if (storedCode !== code) {
-            return res.status(401).json({
-                message: "Invalid or expired verification code"
-            });
+            return fail(req, res, 164, { body: { message: "Invalid or expired verification code" } });
         }
         client.del(`verify:${email}`);
         next();
     } catch(err) {
-        logger.error("Failed to verify code:", err);
-        return res.status(500).json({
-            message: 'Internal Server Error'
-        });
+        return fail(req, res, 165, { err });
     }
 }

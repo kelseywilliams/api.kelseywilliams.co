@@ -1,11 +1,8 @@
-import Mailjet from 'node-mailjet';
 import crypto from 'crypto';
 import { getRedisClient } from '../utils/redis.js';
 import { getPool } from '../utils/postgres.js';
-import { MAILJET_API_KEY, MAILJET_SECRET } from '../config/index.js';
-import logger from '../utils/logger.js';
-
-const mailjet = Mailjet.apiConnect(MAILJET_API_KEY, MAILJET_SECRET);
+import { getMailjet } from '../utils/mailjet.js';
+import { fail } from '../utils/apiLog.js';
 
 export default async function SendRegisterCode(req, res, next) {
     try {
@@ -28,7 +25,7 @@ export default async function SendRegisterCode(req, res, next) {
         }
         await client.setEx(`verify:${email}`, 300, code);
 
-        await mailjet.post('send', { version: 'v3.1' }).request({
+        await getMailjet().post('send', { version: 'v3.1' }).request({
             Messages: [
                 {
                     From: { Email: 'no-reply@kelseywilliams.co', Name: 'kelseywilliams.co'},
@@ -40,10 +37,6 @@ export default async function SendRegisterCode(req, res, next) {
         });
         next();
     } catch (err) {
-        logger.error("Failed to send code:", err);
-        return res.status(500).json({
-            
-            message: 'Internal Server Error'
-        });
+        return fail(req, res, 166, { err });
     }
 }

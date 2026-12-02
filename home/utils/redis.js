@@ -1,9 +1,11 @@
 import { createClient } from "redis";
-import logger from "../utils/logger.js";
+import { event } from "./apiLog.js";
 import { REDIS_URI } from "../config/index.js";
 
 let client = null;
 let connecting = null;
+let reconnecting = false; // true from the first failed attempt until "ready" again
+let closing = false;      // set by disconnectRedis, so a planned close isn't logged as a failure
 
 export const connectRedis = async () => {
   if (client?.isOpen) return client;
@@ -14,20 +16,22 @@ export const connectRedis = async () => {
       url: REDIS_URI,
       socket: {
         connectTimeout: 10_000,
-        reconnectStrategy: (retries) => {
-          // Keep trying, with capped backoff.
-          const delay = Math.min(50 * 2 ** retries, 3000);
-          if (retries === 0) logger.warn("Redis reconnecting...");
-          if (retries % 10 === 0) logger.warn(`Redis reconnect attempts: ${retries}`);
-          return delay;
+        reconnectStrategy: (retries, cause) => {
+          // Keep trying, with capped backoff. One record per batch of 10 attempts, not one per try.
+          reconnecting = true;
+          if (retries % 10 === 0) {
+            event("redis.connection", { code: 121, err: cause, note: `redis reconnecting, attempt ${retries}` });
+          }
+          return Math.min(50 * 2 ** retries, 3000);
         },
       },
     });
 
-    client.on("error", (err) => logger.error("Redis error:", err));
-    client.on("connect", () => logger.info("Redis connected"));
-    client.on("ready", () => logger.info("Redis ready"));
-    client.on("end", () => logger.warn("Redis connection ended"));
+    // While reconnecting, every attempt raises "error"; the 121 batches above cover those.
+    client.on("error", (err) => { if (!reconnecting && !closing) event("redis.connection", { code: 120, err }); });
+    client.on("connect", () => event("redis.connection"));
+    client.on("ready", () => { reconnecting = false; event("redis.ready"); });
+    client.on("end", () => { if (!closing) event("redis.connection", { code: 122 }); });
 
     await client.connect();
     return client;
@@ -51,18 +55,19 @@ export const disconnectRedis = async () => {
 
   const c = client;
   client = null;
+  closing = true;
 
   // Quit with timeout to avoid hanging shutdown.
   await Promise.race([
     c.quit(),
     new Promise((_, reject) => setTimeout(() => reject(new Error("Redis quit timeout")), 3000)),
   ]).catch((err) => {
-    logger.warn("Redis quit failed, forcing disconnect:", err);
-    try { 
-        c.disconnect(); 
-    } catch {
-        logger.error("Unable to force Redis shutdown.", err)
+    event("redis.quit", { code: 123, err });
+    try {
+      c.disconnect();
+    } catch (err2) {
+      event("redis.quit", { code: 124, err: err2 });
     }
   });
-  logger.info("Redis client disconnected");
+  event("redis.quit");
 };

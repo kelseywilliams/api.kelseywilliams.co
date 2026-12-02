@@ -1,5 +1,5 @@
 import pg from "pg";
-import logger from "../utils/logger.js";
+import { event } from "./apiLog.js";
 import { POSTGRES_WORKER_URI } from "../config/index.js";
 
 const { Pool } = pg;
@@ -16,26 +16,25 @@ export const connectPool = async () => {
             connectionTimeoutMillis: 3000,
         });
 
+        // Handle errors on idle clients (e.g. postgres restarted). Without a listener they crash the process.
+        pool.on("error", (err) => event("postgres.pool", { code: 131, err }));
+
         // Test connection
         const client = await pool.connect();
-        logger.info("PostgreSQL connected successfuly");
         client.release();
-
-        // Handle pool errors
-        pool.on("error", (err) => {
-            logger.error("Unexpected pool error:", err);
-        });
+        event("postgres.connection");
 
         return pool;
     } catch (err) {
-        logger.error("Failed to connect to PostgreSQL", err);
+        event("postgres.connection", { code: 130, err });
+        pool = null;
         throw err;
     }
 };
 
 export const getPool = () => {
     if (!pool) {
-        throw new Error("Database pool not initialized. Call connectDatabase() first.")
+        throw new Error("Database pool not initialized. Call connectPool() first.")
     }
     return pool;
 };
@@ -43,8 +42,8 @@ export const getPool = () => {
 export const disconnectPool = async () => {
     if (pool) {
         await pool.end();
-        logger.info("PostgreSQL pool disconnected");
         pool = null;
+        event("postgres.quit");
     }
 };
 

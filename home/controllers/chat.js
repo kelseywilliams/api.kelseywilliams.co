@@ -1,5 +1,5 @@
 import { getPool } from "../utils/postgres.js";
-import logger from "../utils/logger.js";
+import { fail } from "../utils/apiLog.js";
 
 export async function Create(req, res) {
     const pool = await getPool();
@@ -40,10 +40,7 @@ export async function Create(req, res) {
 
         return res.status(201).json(message);
     } catch (err) {
-        logger.error("Error creating chat:", err);
-        return res.status(500).json({
-            message: "Internal Server Error"
-        });
+        return fail(req, res, 180, { err });
     }
 }
 
@@ -81,19 +78,14 @@ export async function GetNext(req, res) {
             count: rows.length,
         })
     } catch (err) {
-        logger.error("Failed to load chats.", err);
-        return res.status(500).json({
-            message: "Internal Server Error"
-        })
+        return fail(req, res, 181, { err });
     }
 }
 
 export async function Delete(req, res) {
     const pool = await getPool();
     const username = req.username;
-    logger.info(req?.admin);
     const userRole = (req?.admin) ? "admin" : "user"
-    logger.info(userRole);
     try {
         const { id } = req.body;
 
@@ -121,16 +113,12 @@ export async function Delete(req, res) {
             })
         }
 
-        //logger.info(`Chat ${deleted.id} deleted by user ${deleted.username}`);
 
         return res.status(200).json({
             id: deleted.id,
             deleted_at: deleted.deleted_at,
         })
     } catch (err) {
-        logger.error("Error deleting chat:", err);
-        return res.status(500).json({
-            message: "Internal Server Error",
-        })
+        return fail(req, res, 182, { err });
     }
 }
