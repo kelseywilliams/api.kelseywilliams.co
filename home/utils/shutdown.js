@@ -1,31 +1,33 @@
 import { disconnectPool } from "./postgres.js";
 import { disconnectRedis } from "./redis.js";
-import logger from "./logger.js"
+import { event } from "./apiLog.js";
 
 let shuttingDown = false;
 
-export default async function shutdown(server, signal) {
-    if(shuttingDown) return;
+// Closes the HTTP server, then Postgres and Redis, then exits: 0 after a signal, 1 after a crash.
+export default async function shutdown(server, reason, { crashed = false } = {}) {
+    if (shuttingDown) return;
     shuttingDown = true;
 
-    logger.info(`Received ${signal}, shutting down gracefully.`);
+    event("shutdown", { note: `shutting down (${reason})` });
+    let failed = crashed;
 
-    if(server){
+    if (server) {
         try {
-            await new Promise((resolve) => server.close(resolve));
+            await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
         } catch (err) {
-            logger.error("Error during shutdown", err);
+            event("shutdown", { code: 104, err });
+            failed = true;
         }
-
-    } else {
-        throw Error("server object must be passed");
     }
-    try {
-        await Promise.all([
-            disconnectPool(),
-            disconnectRedis()
-        ]);
-    } catch (err){
-        logger.error("Error during shutdown.", err);
-    } 
+
+    const results = await Promise.allSettled([disconnectPool(), disconnectRedis()]);
+    for (const r of results) {
+        if (r.status === "rejected") {
+            event("shutdown", { code: 105, err: r.reason });
+            failed = true;
+        }
+    }
+
+    process.exit(failed ? 1 : 0);
 }

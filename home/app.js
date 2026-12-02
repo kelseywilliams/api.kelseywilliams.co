@@ -3,14 +3,15 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { connectRedis, getRedisClient } from "./utils/redis.js";
 import { connectPool, getPool } from "./utils/postgres.js";
-import { PORT } from "./config/index.js";
+import { PORT, loadSecrets } from "./config/index.js";
 import Router from "./routes/index.js";
-import logger from "./utils/logger.js";
+import { event, requestLogger, fail, errorHandler } from "./utils/apiLog.js";
 import shutdown from "./utils/shutdown.js";
 import { fileURLToPath } from "url";
 import { corsOptions } from "./utils/corsOptions.js";
 const server = express();
 
+server.use(requestLogger); // first, so every request gets one http record
 server.use(cors(corsOptions));
 server.disable("x-powered-by"); // Reduce fingerprinting
 server.use(cookieParser());
@@ -34,8 +35,7 @@ server.get("/readyz", async (req, res) => {
         await getPool().query("SELECT 1");
         res.status(200).json({ status: "ready" });
     } catch (err) {
-        logger.warn("Readiness check failed:", err);
-        res.status(503).json({ status: "not ready" });
+        fail(req, res, 144, { err, body: { status: "not ready" } });
     }
 });
 
@@ -47,18 +47,29 @@ server.get("/", (req, res) => {
 
 Router(server);
 
+server.use(errorHandler); // last: CORS rejections, bad JSON, oversized bodies, unhandled errors
+
 let httpServer;
 
 const startServer = async () => {
     try {
+        loadSecrets();
+    } catch (err) {
+        // The path of the missing file is in err.message; it names a file, not its contents.
+        event("startup", { code: 101, err });
+        process.exit(1);
+    }
+    try {
         await connectRedis();
         await connectPool();
 
-        httpServer = server.listen(PORT, () => {
-            logger.info(`Server running on port ${PORT}`);
+        httpServer = server.listen(PORT, () => event("startup", { note: `listening on port ${PORT}` }));
+        httpServer.on("error", (err) => {
+            event("startup", { code: 106, err });
+            process.exit(1);
         });
     } catch (err) {
-        logger.error("Failed to start server:", err);
+        event("startup", { code: 100, err });
         process.exit(1);
     }
 }
@@ -66,14 +77,14 @@ const startServer = async () => {
 process.on("SIGINT", () => shutdown(httpServer, "SIGINT"));
 process.on("SIGTERM", () => shutdown(httpServer, "SIGTERM"));
 
-process.on("uncaughtException", async (err) => {
-    logger.error(err);
-    await shutdown(httpServer, "uncaughtException")
-})
+process.on("uncaughtException", (err) => {
+    event("process", { code: 102, err });
+    shutdown(httpServer, "uncaughtException", { crashed: true });
+});
 
-process.on("unhandledRejection", async (reason) => {
-    logger.error(reason);
-    await shutdown(httpServer, "unhandledRejection");
-})
+process.on("unhandledRejection", (reason) => {
+    event("process", { code: 103, err: reason });
+    shutdown(httpServer, "unhandledRejection", { crashed: true });
+});
 
 await startServer();
